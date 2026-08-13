@@ -45,12 +45,18 @@ crates/
   buzz-search         # Postgres FTS full-text search
   buzz-audit          # Hash-chain audit log
   buzz-media          # Blossom/S3 media storage
+  buzz-relay-mesh     # Inter-relay QUIC mesh: transport, membership, fenced wire contract
+  buzz-deletion       # Durable whole-community deletion engine
+  buzz-push-gateway   # Blind, capability-gated push gateway for the mobile app
+  buzz-datastore-tracing # Privacy-preserving datastore tracing policy macros
   # Agent surface
   buzz-acp            # ACP harness bridging Buzz events to AI agents
   buzz-agent          # Minimal ACP-compliant agent (non-streaming, tool-calls-as-output)
   buzz-dev-mcp        # Developer MCP server — shell + file-edit tools
   buzz-persona        # Agent persona packs
   buzz-workflow       # YAML-as-code workflow engine (evalexpr conditions)
+  buzz-backend-kubernetes # Kubernetes backend provider for remote agents (docs/remote-agents.md)
+  buzz-voice          # Reusable local voice primitives
   # Clients + interop
   buzz-pair-relay     # Ephemeral sidecar relay for NIP-AB device pairing
   buzz-pairing-cli    # CLI for NIP-AB device pairing interop testing
@@ -62,12 +68,18 @@ crates/
   buzz-admin          # Operator CLI for relay administration
   buzz-ws-client      # Shared NIP-42 WebSocket client (connect, auth, publish)
   buzz-test-client    # Integration test client and E2E test suite
+  buzz-conformance    # Trace schema + replay checker for the multi-tenant TLA+ spec
   sprig               # All-in-one harness bundling ACP, agent, and dev MCP
 
 desktop/              # Tauri 2 + React 19 desktop app
 web/                  # Browser web client (repo browser, served by the relay)
+admin-web/            # Operator admin web UI (built + served via `just admin`)
 mobile/               # Flutter mobile app
 migrations/           # SQL migrations (auto-applied on relay startup)
+schema/               # Consolidated from-scratch Postgres schema (schema.sql)
+deploy/               # Production deployment: Compose bundle + Helm charts
+docs/                 # Design docs — remote agents, multi-tenancy, formal specs, NIPs
+examples/             # Reference material for building on Buzz (countdown-bot, meadow-core)
 scripts/              # Dev tooling
 .env.example          # Config template — copy to .env before running
 ```
@@ -90,8 +102,10 @@ See CONTRIBUTING.md for full setup details and dependency requirements.
 
 ## Quality Gates
 
-Run `just ci` before every PR — it runs `fmt` + `clippy` + desktop lint +
-unit tests + builds. Clippy passing does not mean fmt passes; run both.
+Run `just ci` before every PR — it runs `just check` (fmt + workspace/Tauri
+clippy + desktop/web/mobile lint) + unit tests + desktop and web builds +
+desktop, Tauri, and mobile tests. Clippy passing does not mean fmt passes;
+run both.
 
 Run `just test` for integration tests if you touched `buzz-relay`,
 `buzz-db`, or `buzz-auth` — these require a running Postgres and Redis.
@@ -100,12 +114,12 @@ Run `just test` for integration tests if you touched `buzz-relay`,
 formatting via `stage_fixed`. Pre-commit runs fix variants in parallel (Rust
 fmt, Tauri Rust fmt, desktop biome fix, web biome fix, mobile dart format).
 Auto-fixable issues are fixed and re-staged; unfixable lint issues block the
-commit. **Pre-push hooks** run clippy (workspace + Tauri), desktop TypeScript
-typechecking (`tsc --noEmit`), and fast unit tests in parallel (Rust, desktop
-JS, Tauri Rust, mobile Flutter) — no overlap with pre-commit. Builds are
-CI-only. Run `just fix-all` to auto-fix all formatting in one shot. Run
-`just ci` for the full local gate. Run `just hooks` to
-re-install hooks after env changes. Before agents run Git or hooks, activate the
+commit. **Pre-push hooks** run a branch-skew check, Tauri clippy, desktop lint
++ TypeScript typechecking (`tsc --noEmit`), and fast unit tests in parallel
+(Rust, desktop JS, Tauri Rust, mobile Flutter) — no overlap with pre-commit.
+Workspace-wide clippy and builds are `just check`/CI-only. Run `just fix-all`
+to auto-fix all formatting in one shot. Run `just ci` for the full local gate.
+Run `just hooks` to re-install hooks after env changes. Before agents run Git or hooks, activate the
 repo's Hermit environment (`. ./bin/activate-hermit`); do not rewrite hook
 commands to compensate for an unconfigured shell `PATH`.
 
@@ -210,13 +224,27 @@ just test-unit    # unit tests, no infrastructure needed
 just test         # full integration suite (requires Postgres + Redis)
 ```
 
-E2E tests live in `crates/buzz-test-client/tests/`:
-- `e2e_relay.rs` — WebSocket relay protocol
-- `e2e_media.rs` — media upload/download (Blossom)
-- `e2e_media_extended.rs` — extended media scenarios
-- `e2e_nostr_interop.rs` — Nostr interop (NIP-50 search, NIP-10 threads, NIP-17 gift wraps)
+Running a single test:
 
-Desktop E2E: `cd desktop && pnpm exec playwright test`
+```bash
+cargo test -p <crate> <test_name>                    # one Rust unit test
+cargo test -p buzz-test-client --test e2e_relay -- --ignored <filter>
+                                                     # one E2E file (relay must be running)
+cd desktop && pnpm test                              # desktop unit tests (node:test)
+cd desktop && pnpm test:e2e:smoke -- <name>.spec.ts  # one Playwright spec
+cd mobile && flutter test test/<path>_test.dart      # one Flutter test file
+```
+
+E2E tests live in `crates/buzz-test-client/tests/` — all `#[ignore]`-gated;
+run with `cargo test -p buzz-test-client -- --ignored` against a running
+relay. Coverage spans the relay protocol (`e2e_relay.rs`), media
+(`e2e_media*.rs`), Nostr interop (`e2e_nostr_interop.rs`), git (`e2e_git.rs`),
+personas, projects, teams, managed agents, and multi-tenant conformance
+(`conformance_multitenant.rs`).
+
+Desktop E2E: `cd desktop && pnpm test:e2e:smoke` (or `test:e2e:integration`) —
+these build with the required E2E mock bridge; never pair a plain
+`pnpm run build` with `playwright test`.
 
 See [TESTING.md](TESTING.md) for the full multi-agent E2E guide.
 
